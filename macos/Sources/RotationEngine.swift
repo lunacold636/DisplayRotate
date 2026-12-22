@@ -59,7 +59,7 @@ final class RotationEngine {
     // MARK: 生命周期
 
     func start() {
-        rotateMap = RotationMap.build(landscape: SensorDirection(rawValue: Prefs.landscapeDirection) ?? .left)
+        rotateMap = RotationMap.build(landscape: SensorDirection(rawValue: Prefs.landscapeDirection) ?? .up)
         refreshPorts()
         refreshDisplays()
         resyncApplied()

@@ -109,7 +109,7 @@ int SLSSetDisplayRotation(CGDirectDisplayID display, int degrees);  // 0 = 成�
 
 ## 待联调（拿到设备后）
 
-1. **安装方向基准**：确认传感器贴在屏幕上的朝向，校准 `Prefs.landscapeDirection`（默认「左 → 0°」）
+1. **安装方向基准**：确认传感器贴在屏幕上的朝向，校准 `Prefs.landscapeDirection`（默认「上 → 0°」）
 2. **串口自动识别**：验证 CH340 / CP210x 的产品名能否被 IOKit 正确读到
 3. **复位基准**：确定日常使用的复位角度（0° 还是某个固定方向），在界面里直接选即可
 4. **去抖手感**：如切换过于灵敏或迟钝，调整 `Gy25t.swift` 中的 `accWindow` 与 `confirmFrames`

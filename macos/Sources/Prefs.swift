@@ -35,10 +35,10 @@ enum Prefs {
         set { store.set(newValue, forKey: Key.autoStart) }
     }
 
-    /// 横屏 0° 时传感器朝上的是哪个方向（安装约定，默认 left，与 Windows 版一致）
+    /// 横屏 0° 时传感器朝上的是哪个方向（实测横屏基准：up，X=-163 Y=-12 Z=-3）
     static var landscapeDirection: Int {
         get {
-            if store.object(forKey: Key.landscapeDirection) == nil { return SensorDirection.left.rawValue }
+            if store.object(forKey: Key.landscapeDirection) == nil { return SensorDirection.up.rawValue }
             return store.integer(forKey: Key.landscapeDirection)
         }
         set { store.set(newValue, forKey: Key.landscapeDirection) }

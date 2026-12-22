@@ -42,11 +42,11 @@ enum SelfTest {
         check("21 帧内未提前触发（去抖生效）", events == 0, "触发 \(events) 次")
 
         // 映射表
-        let map = RotationMap.build(landscape: .left)
-        check("映射 左 → 0°", map[.left] == .r0)
-        check("映射 上 → 90°", map[.up] == .r90)
-        check("映射 右 → 180°", map[.right] == .r180)
-        check("映射 下 → 270°", map[.down] == .r270)
+        let map = RotationMap.build(landscape: .up)
+        check("映射 上 → 0°", map[.up] == .r0)
+        check("映射 右 → 90°", map[.right] == .r90)
+        check("映射 下 → 180°", map[.down] == .r180)
+        check("映射 左 → 270°", map[.left] == .r270)
 
         // 串口枚举（无设备时应为空，不算失败）
         let ports = SerialEnumerator.devices()

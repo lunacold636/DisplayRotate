@@ -52,6 +52,14 @@ struct SettingsView: View {
         }
         .frame(width: 324)
         .fixedSize(horizontal: false, vertical: true)
+        .background(
+            PanelVisualEffectBackground()
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.primary.opacity(0.14), lineWidth: 0.75)
+        )
     }
 
     // MARK: 顶栏状态区
@@ -279,7 +287,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("GY-25T 串口 9600 8N1\n映射：左→0°  上→90°  右→180°  下→270°")
+            Text("GY-25T 串口 9600 8N1\n映射：上→0°  右→90°  下→180°  左→270°")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineSpacing(2)
@@ -300,6 +308,23 @@ struct SettingsView: View {
                 .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
         )
     }
+}
+
+// MARK: - 原生毛玻璃面板背景
+
+private struct PanelVisualEffectBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 12
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: - 实时旋转显示器徽章

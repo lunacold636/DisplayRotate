@@ -2,12 +2,20 @@ import AppKit
 import Combine
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+/// 独立悬浮面板：不挂载为 NSStatusBarWindow 的子窗口，避免 Ice 等菜单栏管理工具
+/// 自动收起隐藏区时连带把面板关掉；同时允许接收键盘焦点与下拉菜单交互。
+private final class MenuBarPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private let engine = RotationEngine()
     private var model: AppModel!
     private var statusItem: NSStatusItem!
-    private let popover = NSPopover()
-    private var eventMonitor: Any?
+    private var panel: MenuBarPanel?
+    private var globalMouseMonitor: Any?
+    private var localKeyMonitor: Any?
     private var cancellable: AnyCancellable?
     private let arguments: [String]
 
@@ -21,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel(engine: engine)
         setupStatusItem()
-        setupPopover()
+        setupPanel()
         engine.start()
         model.refresh()
 
@@ -31,14 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if !arguments.contains("--autostart") || arguments.contains("--show-settings") {
             DispatchQueue.main.async { [weak self] in
-                self?.showPopover()
+                self?.showPanel()
             }
         }
         Log.info("DisplayRotate 已启动，参数：\(arguments.dropFirst().joined(separator: " "))")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        stopEventMonitor()
+        stopEventMonitors()
         engine.shutdown()
         Log.info("DisplayRotate 已退出")
     }
@@ -60,13 +68,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateStatusItem()
     }
 
-    private func setupPopover() {
+    private func setupPanel() {
         let hosting = NSHostingController(rootView: SettingsView(model: model))
         hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
+
+        let created = MenuBarPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 324, height: 240),
+            styleMask: [.borderless, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        created.contentViewController = hosting
+        created.isFloatingPanel = true
+        created.level = .popUpMenu
+        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        created.isOpaque = false
+        created.backgroundColor = .clear
+        created.hasShadow = true
+        // 关键：避免 Ice 收起隐藏栏或系统焦点切换时自动隐藏面板
+        created.hidesOnDeactivate = false
+        created.isReleasedWhenClosed = false
+        panel = created
     }
 
     private func updateStatusItem() {
@@ -80,10 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let event = NSApp.currentEvent
         let isSecondary = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
         if isSecondary {
-            if popover.isShown { closePopover() }
+            if isPanelVisible { closePanel() }
             showContextMenu()
         } else {
-            togglePopover()
+            togglePanel()
         }
     }
 
@@ -96,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
 
-        let open = NSMenuItem(title: "打开控制面板", action: #selector(showPopoverAction), keyEquivalent: ",")
+        let open = NSMenuItem(title: "打开控制面板", action: #selector(showPanelAction), keyEquivalent: ",")
         open.target = self
         menu.addItem(open)
 
@@ -144,50 +166,133 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return text
     }
 
-    // MARK: Popover
+    // MARK: 悬浮面板
 
-    @objc private func showPopoverAction() {
-        showPopover()
+    private var isPanelVisible: Bool {
+        panel?.isVisible == true
     }
 
-    private func togglePopover() {
-        if popover.isShown {
-            closePopover()
+    @objc private func showPanelAction() {
+        showPanel()
+    }
+
+    private func togglePanel() {
+        if isPanelVisible {
+            closePanel()
         } else {
-            showPopover()
+            showPanel()
         }
     }
 
-    private func showPopover() {
-        guard let button = statusItem.button else { return }
+    private func showPanel() {
+        guard let panel, let button = statusItem.button else { return }
         model.refresh()
+        positionPanel(panel, relativeTo: button)
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
-        startEventMonitor()
+        panel.makeKeyAndOrderFront(nil)
+        startEventMonitors()
     }
 
-    private func closePopover() {
-        popover.performClose(nil)
-        stopEventMonitor()
+    private func closePanel() {
+        panel?.orderOut(nil)
+        stopEventMonitors()
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        stopEventMonitor()
+    private func positionPanel(_ panel: NSPanel, relativeTo button: NSStatusBarButton) {
+        guard let contentView = panel.contentViewController?.view else { return }
+        contentView.layoutSubtreeIfNeeded()
+        let fitted = contentView.fittingSize
+        let width = max(fitted.width, 324)
+        let height = max(fitted.height, 200)
+
+        let buttonRect: NSRect
+        if let buttonWindow = button.window {
+            buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        } else {
+            buttonRect = .zero
+        }
+
+        let mouse = NSEvent.mouseLocation
+        let screen = button.window?.screen
+            ?? NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+
+        guard let visible = screen?.visibleFrame else {
+            panel.setContentSize(NSSize(width: width, height: height))
+            return
+        }
+
+        let rawX: CGFloat
+        if buttonRect.width > 0 && visible.minX <= buttonRect.midX && buttonRect.midX <= visible.maxX {
+            rawX = buttonRect.midX - width / 2
+        } else if visible.minX <= mouse.x && mouse.x <= visible.maxX {
+            rawX = mouse.x - width / 2
+        } else {
+            rawX = visible.maxX - width - 12
+        }
+
+        let x = min(max(rawX, visible.minX + 8), visible.maxX - width - 8)
+        let topAnchor: CGFloat
+        if buttonRect.height > 0 && buttonRect.minY <= visible.maxY + 44 && buttonRect.minY >= visible.minY + height {
+            topAnchor = min(buttonRect.minY, visible.maxY)
+        } else {
+            topAnchor = visible.maxY
+        }
+        let y = max(visible.minY + 8, topAnchor - height - 6)
+
+        panel.setFrame(NSRect(x: round(x), y: round(y), width: width, height: height), display: true)
     }
 
-    private func startEventMonitor() {
-        stopEventMonitor()
-        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, self.popover.isShown else { return }
-            self.closePopover()
+    /// 仅当点击完全落在面板及自身弹窗/菜单/状态栏图标之外时才收起
+    private func isPointInsideOwnedUI(_ screenPoint: NSPoint) -> Bool {
+        if RunLoop.current.currentMode == .eventTracking {
+            return true
+        }
+        if let panel, panel.isVisible, panel.frame.insetBy(dx: -2, dy: -2).contains(screenPoint) {
+            return true
+        }
+        if let statusWindow = statusItem.button?.window, statusWindow.frame.contains(screenPoint) {
+            return true
+        }
+        for window in NSApp.windows where window.isVisible {
+            if window.frame.contains(screenPoint) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func startEventMonitors() {
+        stopEventMonitors()
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, self.isPanelVisible else { return }
+            let location = NSEvent.mouseLocation
+            if self.isPointInsideOwnedUI(location) {
+                return
+            }
+            self.closePanel()
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isPanelVisible else { return event }
+            if event.keyCode == 53 { // Escape
+                self.closePanel()
+                return nil
+            }
+            return event
         }
     }
 
-    private func stopEventMonitor() {
-        if let monitor = eventMonitor {
+    private func stopEventMonitors() {
+        if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
-            eventMonitor = nil
+            globalMouseMonitor = nil
+        }
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            localKeyMonitor = nil
         }
     }
 
